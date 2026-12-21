@@ -1,0 +1,888 @@
+--==================================================
+-- MAPLE AIM v2
+-- Unified Header Edition
+-- Private Roblox Studio FPS Experience
+-- StarterPlayer > StarterPlayerScripts > LocalScript
+--==================================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+--==================================================
+-- SETTINGS
+--==================================================
+
+local AIM_ENABLED = false
+local ESP_ENABLED = false
+local QUICK_BUTTON_ENABLED = false
+local PREDICTION_ENABLED = true
+
+local AIM_SHARPNESS = 0.96
+local PREDICTION_LEAD = 0.135 -- Seconds of velocity lead applied to target position
+local TARGET_MODE = "Crosshair" -- "Crosshair" or "Nearest"
+
+local FOV_RADIUS = 150
+local MIN_FOV = 50
+local MAX_FOV = 400
+
+local WALL_CHECK = true
+local TEAM_CHECK = true
+
+local GRAY = Color3.fromRGB(145, 145, 145)
+local RED = Color3.fromRGB(255, 45, 45)
+
+local deleted = false
+local connections = {}
+local highlights = {}
+
+local function connect(signal, callback)
+	local connection = signal:Connect(callback)
+	table.insert(connections, connection)
+	return connection
+end
+
+--==================================================
+-- GUI CREATION
+--==================================================
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "MapleAim"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 100
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local main = Instance.new("Frame")
+main.Name = "MainFrame"
+main.Size = UDim2.fromOffset(320, 485)
+main.Position = UDim2.new(0.5, -160, 0.5, -242)
+main.BackgroundColor3 = Color3.fromRGB(24, 24, 31)
+main.BorderSizePixel = 0
+main.ZIndex = 10
+main.Active = true
+main.Parent = gui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 12)
+mainCorner.Parent = main
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Color3.fromRGB(190, 105, 55)
+mainStroke.Thickness = 1.5
+mainStroke.Parent = main
+
+--==================================================
+-- BUTTON CREATION
+--==================================================
+
+local function createButton(parent, text, size, position, zIndex)
+	local button = Instance.new("TextButton")
+	button.Size = size
+	button.Position = position
+	button.BackgroundColor3 = Color3.fromRGB(49, 49, 61)
+	button.TextColor3 = Color3.new(1, 1, 1)
+	button.Text = text
+	button.TextSize = 15
+	button.Font = Enum.Font.GothamBold
+	button.BorderSizePixel = 0
+	button.ZIndex = zIndex or 12
+	button.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 7)
+	corner.Parent = button
+
+	return button
+end
+
+--==================================================
+-- UNIFIED HEADER (ABOVE CONTENT & UNDRAGGABLE CONTROLS)
+--==================================================
+
+local top = Instance.new("Frame")
+top.Name = "UnifiedHeader"
+top.Size = UDim2.new(1, 0, 0, 48)
+top.BackgroundColor3 = Color3.fromRGB(24, 24, 31)
+top.BackgroundTransparency = 0
+top.BorderSizePixel = 0
+top.ZIndex = 30
+top.Active = true
+top.Parent = main
+
+local title = Instance.new("TextLabel")
+title.Name = "MapleTitle"
+title.Size = UDim2.new(0.6, 0, 1, 0)
+title.Position = UDim2.fromOffset(13, 0)
+title.BackgroundTransparency = 1
+title.Text = "Maple 🍁"
+title.TextColor3 = Color3.new(1, 1, 1)
+title.TextSize = 21
+title.Font = Enum.Font.GothamBold
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.ZIndex = 35
+title.Active = false
+title.Parent = top
+
+local minimize = createButton(
+	top, "−",
+	UDim2.fromOffset(32, 30),
+	UDim2.new(1, -76, 0, 9),
+	35
+)
+
+local close = createButton(
+	top, "×",
+	UDim2.fromOffset(32, 30),
+	UDim2.new(1, -39, 0, 9),
+	35
+)
+
+--==================================================
+-- REOPEN BUTTON
+--==================================================
+
+local reopen = Instance.new("TextButton")
+reopen.Name = "MapleReopen"
+reopen.Size = UDim2.fromOffset(55, 55)
+reopen.Position = UDim2.new(0, 20, 0.5, 0)
+reopen.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+reopen.Text = "🍁"
+reopen.TextSize = 27
+reopen.Visible = false
+reopen.ZIndex = 40
+reopen.Active = true
+reopen.Parent = gui
+
+local reopenCorner = Instance.new("UICorner")
+reopenCorner.CornerRadius = UDim.new(1, 0)
+reopenCorner.Parent = reopen
+
+local reopenStroke = Instance.new("UIStroke")
+reopenStroke.Color = Color3.fromRGB(190, 105, 55)
+reopenStroke.Thickness = 2
+reopenStroke.Parent = reopen
+
+--==================================================
+-- FLOATING QUICK-LOCK BUTTON
+--==================================================
+
+local quickLockBtn = Instance.new("TextButton")
+quickLockBtn.Name = "MapleQuickLock"
+quickLockBtn.Size = UDim2.fromOffset(118, 42)
+quickLockBtn.Position = UDim2.new(0.5, -59, 0.15, 0)
+quickLockBtn.BackgroundColor3 = Color3.fromRGB(49, 49, 61)
+quickLockBtn.TextColor3 = Color3.new(1, 1, 1)
+quickLockBtn.Text = "Lock : OFF"
+quickLockBtn.TextSize = 14
+quickLockBtn.Font = Enum.Font.GothamBold
+quickLockBtn.BorderSizePixel = 0
+quickLockBtn.Visible = false
+quickLockBtn.ZIndex = 45
+quickLockBtn.Active = true
+quickLockBtn.Parent = gui
+
+local quickLockCorner = Instance.new("UICorner")
+quickLockCorner.CornerRadius = UDim.new(0, 10)
+quickLockCorner.Parent = quickLockBtn
+
+local quickLockStroke = Instance.new("UIStroke")
+quickLockStroke.Color = Color3.fromRGB(190, 105, 55)
+quickLockStroke.Thickness = 1.5
+quickLockStroke.Parent = quickLockBtn
+
+--==================================================
+-- CONTENT
+--==================================================
+
+local content = Instance.new("ScrollingFrame")
+content.Position = UDim2.fromOffset(12, 58)
+content.Size = UDim2.new(1, -24, 1, -70)
+content.BackgroundTransparency = 1
+content.BorderSizePixel = 0
+content.ScrollBarThickness = 3
+content.CanvasSize = UDim2.new(0, 0, 0, 0)
+content.AutomaticCanvasSize = Enum.AutomaticSize.Y
+content.ZIndex = 12
+content.Parent = main
+
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 9)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Parent = content
+
+local function makeLabel(text)
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -5, 0, 27)
+	label.BackgroundTransparency = 1
+	label.Text = text
+	label.TextColor3 = Color3.fromRGB(220, 220, 230)
+	label.TextSize = 13
+	label.Font = Enum.Font.GothamMedium
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.ZIndex = 15
+	label.Parent = content
+	return label
+end
+
+local function makeToggle(text, initial, callback)
+	local enabled = initial
+
+	local button = createButton(
+		content,
+		text .. " : " .. (enabled and "ON" or "OFF"),
+		UDim2.new(1, 0, 0, 38),
+		UDim2.new(),
+		15
+	)
+
+	local function update()
+		button.Text = text .. " : " ..
+			(enabled and "ON" or "OFF")
+
+		button.BackgroundColor3 = enabled
+			and Color3.fromRGB(115, 70, 43)
+			or Color3.fromRGB(49, 49, 61)
+
+		callback(enabled)
+	end
+
+	connect(button.MouseButton1Click, function()
+		enabled = not enabled
+		update()
+	end)
+
+	return button, function(newState)
+		enabled = newState
+		button.Text = text .. " : " .. (enabled and "ON" or "OFF")
+		button.BackgroundColor3 = enabled
+			and Color3.fromRGB(115, 70, 43)
+			or Color3.fromRGB(49, 49, 61)
+	end
+end
+
+local function makeModeToggle(initialMode, callback)
+	local currentMode = initialMode
+
+	local button = createButton(
+		content,
+		"Target Mode : " .. currentMode,
+		UDim2.new(1, 0, 0, 38),
+		UDim2.new(),
+		15
+	)
+
+	local function refresh()
+		button.Text = "Target Mode : " .. currentMode
+		button.BackgroundColor3 = (currentMode == "Nearest")
+			and Color3.fromRGB(115, 70, 43)
+			or Color3.fromRGB(49, 49, 61)
+		callback(currentMode)
+	end
+
+	connect(button.MouseButton1Click, function()
+		currentMode = (currentMode == "Crosshair") and "Nearest" or "Crosshair"
+		refresh()
+	end)
+
+	return button
+end
+
+--==================================================
+-- FOV CIRCLE
+--==================================================
+
+local fovCircle = Instance.new("Frame")
+fovCircle.Name = "MapleFOV"
+fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+fovCircle.Position = UDim2.fromScale(0.5, 0.5)
+fovCircle.Size = UDim2.fromOffset(
+	FOV_RADIUS * 2,
+	FOV_RADIUS * 2
+)
+fovCircle.BackgroundTransparency = 1
+fovCircle.ZIndex = 5
+fovCircle.Parent = gui
+
+local fovCorner = Instance.new("UICorner")
+fovCorner.CornerRadius = UDim.new(1, 0)
+fovCorner.Parent = fovCircle
+
+local fovStroke = Instance.new("UIStroke")
+fovStroke.Color = Color3.fromRGB(255, 255, 255)
+fovStroke.Thickness = 1.5
+fovStroke.Transparency = 0.2
+fovStroke.Parent = fovCircle
+
+local function updateFOV()
+	fovCircle.Size = UDim2.fromOffset(
+		FOV_RADIUS * 2,
+		FOV_RADIUS * 2
+	)
+end
+
+--==================================================
+-- FOV SLIDER
+--==================================================
+
+makeLabel("FOV SIZE")
+
+local fovValue = makeLabel("Radius: 150")
+
+local slider = Instance.new("Frame")
+slider.Size = UDim2.new(1, 0, 0, 12)
+slider.BackgroundColor3 = Color3.fromRGB(65, 65, 75)
+slider.BorderSizePixel = 0
+slider.ZIndex = 15
+slider.Parent = content
+
+local sliderCorner = Instance.new("UICorner")
+sliderCorner.CornerRadius = UDim.new(1, 0)
+sliderCorner.Parent = slider
+
+local sliderFill = Instance.new("Frame")
+sliderFill.Size = UDim2.new(0.286, 0, 1, 0)
+sliderFill.BackgroundColor3 = Color3.fromRGB(190, 105, 55)
+sliderFill.BorderSizePixel = 0
+sliderFill.ZIndex = 16
+sliderFill.Parent = slider
+
+local fillCorner = Instance.new("UICorner")
+fillCorner.CornerRadius = UDim.new(1, 0)
+fillCorner.Parent = sliderFill
+
+local sliding = false
+
+local function updateSlider(x)
+	local percent = math.clamp(
+		(x - slider.AbsolutePosition.X) /
+		slider.AbsoluteSize.X,
+		0,
+		1
+	)
+
+	FOV_RADIUS = math.floor(
+		MIN_FOV + percent * (MAX_FOV - MIN_FOV)
+	)
+
+	sliderFill.Size = UDim2.fromScale(percent, 1)
+	fovValue.Text = "Radius: " .. FOV_RADIUS
+
+	updateFOV()
+end
+
+connect(slider.InputBegan, function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+
+		sliding = true
+		updateSlider(input.Position.X)
+	end
+end)
+
+connect(UIS.InputChanged, function(input)
+	if sliding and (
+		input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch
+	) then
+		updateSlider(input.Position.X)
+	end
+end)
+
+connect(UIS.InputEnded, function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		sliding = false
+	end
+end)
+
+--==================================================
+-- AIM, QUICK UI & ESP CONTROLS
+--==================================================
+
+makeLabel("AIM SETTINGS")
+
+local _, setAimToggleUI = makeToggle("Player Aim Assist", false, function(value)
+	AIM_ENABLED = value
+	quickLockBtn.Text = "Lock : " .. (AIM_ENABLED and "ON" or "OFF")
+	quickLockBtn.BackgroundColor3 = AIM_ENABLED
+		and Color3.fromRGB(115, 70, 43)
+		or Color3.fromRGB(49, 49, 61)
+end)
+
+makeToggle("Floating Lock Button", false, function(value)
+	QUICK_BUTTON_ENABLED = value
+	quickLockBtn.Visible = value
+end)
+
+makeToggle("Velocity Prediction", true, function(value)
+	PREDICTION_ENABLED = value
+end)
+
+makeModeToggle(TARGET_MODE, function(mode)
+	TARGET_MODE = mode
+end)
+
+makeLabel("Sharpness: 96% | Lead: 0.135s")
+makeLabel("Target: Head -> HumanoidRootPart")
+
+makeLabel("ESP SETTINGS")
+
+makeToggle("Player ESP", false, function(value)
+	ESP_ENABLED = value
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer then
+			updateESP(player)
+		end
+	end
+end)
+
+makeToggle("Wall Check", true, function(value)
+	WALL_CHECK = value
+end)
+
+makeToggle("Team Check", true, function(value)
+	TEAM_CHECK = value
+end)
+
+makeLabel("ESP: All other players")
+makeLabel("One/no team: Gray fill + red outline")
+
+--==================================================
+-- DRAGGING (MAIN WINDOW, REOPEN & QUICK BUTTON)
+--==================================================
+
+local function makeDraggable(object, onClickCallback)
+	local dragging = false
+	local moved = false
+	local dragStart
+	local startPosition
+
+	connect(object.InputBegan, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+
+			dragging = true
+			moved = false
+			dragStart = input.Position
+			startPosition = object.Position
+		end
+	end)
+
+	connect(UIS.InputChanged, function(input)
+		if not dragging then return end
+
+		if input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch then
+
+			local delta = input.Position - dragStart
+			if delta.Magnitude > 5 then
+				moved = true
+			end
+
+			object.Position = UDim2.new(
+				startPosition.X.Scale,
+				startPosition.X.Offset + delta.X,
+				startPosition.Y.Scale,
+				startPosition.Y.Offset + delta.Y
+			)
+		end
+	end)
+
+	connect(UIS.InputEnded, function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+
+			if dragging and not moved and onClickCallback then
+				onClickCallback()
+			end
+
+			dragging = false
+		end
+	end)
+end
+
+local function setAimState(newState)
+	AIM_ENABLED = newState
+	setAimToggleUI(AIM_ENABLED)
+	quickLockBtn.Text = "Lock : " .. (AIM_ENABLED and "ON" or "OFF")
+	quickLockBtn.BackgroundColor3 = AIM_ENABLED
+		and Color3.fromRGB(115, 70, 43)
+		or Color3.fromRGB(49, 49, 61)
+end
+
+makeDraggable(main)
+makeDraggable(reopen)
+makeDraggable(quickLockBtn, function()
+	setAimState(not AIM_ENABLED)
+end)
+
+--==================================================
+-- WINDOW CONTROLS
+--==================================================
+
+connect(minimize.MouseButton1Click, function()
+	main.Visible = false
+	reopen.Visible = true
+end)
+
+connect(reopen.MouseButton1Click, function()
+	main.Visible = true
+	reopen.Visible = false
+end)
+
+--==================================================
+-- TEAM DETECTION
+--==================================================
+
+local function getTeamCount()
+	local teams = {}
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player.Team then
+			teams[player.Team] = true
+		end
+	end
+
+	local count = 0
+
+	for _ in pairs(teams) do
+		count += 1
+	end
+
+	return count
+end
+
+local function isTeammate(player)
+	if not TEAM_CHECK then
+		return false
+	end
+
+	if getTeamCount() < 2 then
+		return false
+	end
+
+	return LocalPlayer.Team ~= nil
+		and player.Team == LocalPlayer.Team
+end
+
+local function getESPColors(player, visible)
+	if TEAM_CHECK and getTeamCount() >= 2 and player.Team then
+		local teamColor = player.Team.TeamColor.Color
+		return teamColor, visible and teamColor or GRAY
+	end
+
+	return GRAY, visible and RED or GRAY
+end
+
+--==================================================
+-- PLAYER TARGETING, PREDICTION & LINE OF SIGHT
+--==================================================
+
+local function getTargetPart(character)
+	if not character then
+		return nil
+	end
+
+	local head = character:FindFirstChild("Head")
+	if head and head:IsA("BasePart") then
+		return head
+	end
+
+	local root = character:FindFirstChild("HumanoidRootPart")
+	if root and root:IsA("BasePart") then
+		return root
+	end
+
+	return nil
+end
+
+local function getPredictedPosition(targetPart)
+	if not targetPart then
+		return nil
+	end
+
+	local position = targetPart.Position
+	if not PREDICTION_ENABLED then
+		return position
+	end
+
+	local character = targetPart.Parent
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local velocity = targetPart.AssemblyLinearVelocity
+
+	if velocity.Magnitude < 0.5 and root and root:IsA("BasePart") then
+		velocity = root.AssemblyLinearVelocity
+	end
+
+	return position + (velocity * PREDICTION_LEAD)
+end
+
+local function hasLineOfSight(targetPart)
+	local character = LocalPlayer.Character
+	if not character or not targetPart then
+		return false
+	end
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { character, targetPart.Parent }
+	params.IgnoreWater = true
+
+	local origin = Camera.CFrame.Position
+	local direction = targetPart.Position - origin
+	local result = Workspace:Raycast(origin, direction, params)
+
+	return result == nil
+end
+
+local function getBestTarget()
+	local myChar = LocalPlayer.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	if not myChar or not Camera then
+		return nil
+	end
+
+	local viewportSize = Camera.ViewportSize
+	local screenCenter = Vector2.new(viewportSize.X * 0.5, viewportSize.Y * 0.5)
+
+	local bestPart = nil
+	local bestScore = math.huge
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer and not isTeammate(player) then
+			local char = player.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local part = getTargetPart(char)
+
+			if char and part and hum and hum.Health > 0 then
+				if not WALL_CHECK or hasLineOfSight(part) then
+					local aimPoint = getPredictedPosition(part)
+					local screenPos, onScreen = Camera:WorldToViewportPoint(aimPoint)
+					if onScreen and screenPos.Z > 0 then
+						local distFromCenter = (Vector2.new(screenPos.X, screenPos.Y) - screenCenter).Magnitude
+
+						if distFromCenter <= FOV_RADIUS then
+							if TARGET_MODE == "Crosshair" then
+								if distFromCenter < bestScore then
+									bestScore = distFromCenter
+									bestPart = part
+								end
+							elseif TARGET_MODE == "Nearest" and myRoot then
+								local worldDist = (aimPoint - myRoot.Position).Magnitude
+								if worldDist < bestScore then
+									bestScore = worldDist
+									bestPart = part
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return bestPart
+end
+
+--==================================================
+-- SHARP CAMERA AIM LOCK HELPER
+--==================================================
+
+local function aimAtTarget(targetPart, deltaTime)
+	if not targetPart or not Camera then
+		return
+	end
+
+	local aimPoint = getPredictedPosition(targetPart)
+	local currentPos = Camera.CFrame.Position
+	local desiredCFrame = CFrame.lookAt(currentPos, aimPoint)
+
+	-- Sharp tracking: near-instant snap at high sharpness while staying frame-rate consistent
+	local responsiveness = math.clamp(AIM_SHARPNESS, 0.05, 1)
+	if responsiveness >= 0.99 then
+		Camera.CFrame = desiredCFrame
+		return
+	end
+
+	local alpha = 1 - math.exp(-responsiveness * 45 * deltaTime)
+	Camera.CFrame = Camera.CFrame:Lerp(desiredCFrame, math.clamp(alpha, 0, 1))
+end
+
+--==================================================
+-- PLAYER ESP
+--==================================================
+
+local function clearPlayerESP(player)
+	if highlights[player] then
+		highlights[player]:Destroy()
+		highlights[player] = nil
+	end
+end
+
+local function updateESP(player)
+	if player == LocalPlayer or deleted then
+		return
+	end
+
+	local character = player.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	local targetPart = getTargetPart(character)
+
+	if not character or not targetPart or (humanoid and humanoid.Health <= 0) then
+		clearPlayerESP(player)
+		return
+	end
+
+	local teammate = isTeammate(player)
+	local visible = WALL_CHECK and hasLineOfSight(targetPart) or true
+	local shouldShow = ESP_ENABLED and not teammate
+
+	local highlight = highlights[player]
+	if not highlight or highlight.Parent ~= character then
+		clearPlayerESP(player)
+
+		highlight = Instance.new("Highlight")
+		highlight.Name = "MaplePlayerESP"
+		highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		highlight.Adornee = character
+		highlight.Parent = character
+		highlights[player] = highlight
+	end
+
+	local fill, outline = getESPColors(player, visible)
+	highlight.FillColor = fill
+	highlight.OutlineColor = outline
+	highlight.FillTransparency = visible and 0.5 or 0.72
+	highlight.OutlineTransparency = 0
+	highlight.Enabled = shouldShow
+end
+
+local function setupPlayer(player)
+	if player == LocalPlayer then return end
+
+	connect(player.CharacterAdded, function()
+		task.wait(0.2)
+
+		if not deleted then
+			updateESP(player)
+		end
+	end)
+
+	if player.Character then
+		updateESP(player)
+	end
+end
+
+for _, player in ipairs(Players:GetPlayers()) do
+	setupPlayer(player)
+end
+
+connect(Players.PlayerAdded, setupPlayer)
+
+connect(Players.PlayerRemoving, function(player)
+	clearPlayerESP(player)
+end)
+
+--==================================================
+-- CAMERA STATE
+--==================================================
+
+local function isFirstPerson()
+	if LocalPlayer.CameraMode == Enum.CameraMode.LockFirstPerson then
+		return true
+	end
+
+	local character = LocalPlayer.Character
+	local head = character and character:FindFirstChild("Head")
+
+	return head ~= nil
+		and (Camera.CFrame.Position - head.Position).Magnitude < 1.5
+end
+
+--==================================================
+-- RENDER LOOP
+--==================================================
+
+local aimConnection
+
+aimConnection = connect(
+	RunService.RenderStepped,
+	function(dt)
+		if deleted then return end
+
+		Camera = Workspace.CurrentCamera
+
+		if ESP_ENABLED then
+			for _, player in ipairs(Players:GetPlayers()) do
+				if player ~= LocalPlayer then
+					updateESP(player)
+				end
+			end
+		end
+
+		if not AIM_ENABLED or not isFirstPerson() then
+			return
+		end
+
+		local selectedTarget = getBestTarget()
+		if selectedTarget then
+			aimAtTarget(selectedTarget, dt)
+		end
+	end
+)
+
+--==================================================
+-- KEYBOARD AIM TOGGLE
+--==================================================
+
+connect(UIS.InputBegan, function(input, processed)
+	if processed or deleted then return end
+
+	if input.KeyCode == Enum.KeyCode.Q then
+		setAimState(not AIM_ENABLED)
+	end
+end)
+
+--==================================================
+-- COMPLETE DELETION
+--==================================================
+
+local function deleteMaple()
+	if deleted then return end
+
+	deleted = true
+
+	AIM_ENABLED = false
+	ESP_ENABLED = false
+	QUICK_BUTTON_ENABLED = false
+	sliding = false
+
+	for player in pairs(highlights) do
+		clearPlayerESP(player)
+	end
+
+	for _, connection in ipairs(connections) do
+		if connection.Connected then
+			connection:Disconnect()
+		end
+	end
+
+	table.clear(connections)
+
+	if gui then
+		gui:Destroy()
+	end
+
+	print("Maple Aim has been completely deleted.")
+end
+
+connect(close.MouseButton1Click, deleteMaple)
+
+print("🍁 Maple Aim v2 loaded successfully!")

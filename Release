@@ -1,0 +1,700 @@
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local plr = Players.LocalPlayer
+local pgui = plr:WaitForChild("PlayerGui")
+local cam = workspace.CurrentCamera
+
+local fov = 150
+local minFov = 50
+local maxFov = 400
+
+local aimOn = false
+local espOn = false
+local quickOn = false
+local quickLocked = false
+local predOn = true
+local wallCheck = false
+local teamCheck = false
+local showFov = true
+
+local targetMode = "Nearest Crosshair"
+local aimMode = "FirstPerson"
+local espRefresh = 1
+local espTick = 0
+
+local smoothPct = 55
+local minSmooth = 2
+local maxSmooth = 45
+
+local minPred = 0
+local maxPred = 2
+local predScale = 0.1
+
+local uiShow = true
+local uiMini = false
+local dead = false
+
+local keyAim = Enum.KeyCode.Q
+local keyEsp = Enum.KeyCode.E
+local keyUi = Enum.KeyCode.RightShift
+
+local orange = Color3.fromRGB(255, 130, 30)
+local onCol = Color3.fromRGB(115, 70, 43)
+local offCol = Color3.fromRGB(49, 49, 61)
+local espRed = Color3.fromRGB(220, 45, 45)
+
+local conns = {}
+local espMap = {}
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local function addConn(sig, fn)
+	local c = sig:Connect(fn)
+	table.insert(conns, c)
+	return c
+end
+
+addConn(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+	if workspace.CurrentCamera then
+		cam = workspace.CurrentCamera
+	end
+end)
+
+local oldGui = pgui:FindFirstChild("MapleAim")
+if oldGui then oldGui:Destroy() end
+
+local sg = Instance.new("ScreenGui")
+sg.Name = "MapleAim"
+sg.ResetOnSpawn = false
+sg.IgnoreGuiInset = true
+sg.DisplayOrder = 999
+sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+sg.Parent = pgui
+
+local frame = Instance.new("Frame")
+frame.Name = "MainFrame"
+frame.Size = UDim2.fromOffset(320, 485)
+frame.Position = UDim2.new(0.5, -160, 0.5, -150)
+frame.BackgroundColor3 = Color3.fromRGB(24, 24, 31)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.ZIndex = 10
+frame.Parent = sg
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
+
+local stroke = Instance.new("UIStroke", frame)
+stroke.Color = orange
+stroke.Thickness = 1.5
+
+local function mkBtn(parent, txt, sz, pos)
+	local b = Instance.new("TextButton")
+	b.Size = sz
+	b.Position = pos
+	b.BackgroundColor3 = offCol
+	b.TextColor3 = Color3.new(1, 1, 1)
+	b.Text = txt
+	b.TextSize = 15
+	b.Font = Enum.Font.GothamBold
+	b.BorderSizePixel = 0
+	b.ZIndex = 15
+	b.Parent = parent
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
+	return b
+end
+
+local headBar = Instance.new("Frame")
+headBar.Name = "Header"
+headBar.Size = UDim2.new(1, 0, 0, 48)
+headBar.BackgroundColor3 = Color3.fromRGB(24, 24, 31)
+headBar.BorderSizePixel = 0
+headBar.Active = true
+headBar.ZIndex = 30
+headBar.Parent = frame
+
+local lblTitle = Instance.new("TextLabel")
+lblTitle.Size = UDim2.new(0.6, 0, 1, 0)
+lblTitle.Position = UDim2.fromOffset(13, 0)
+lblTitle.BackgroundTransparency = 1
+lblTitle.Text = "Maple 🍁"
+lblTitle.TextColor3 = Color3.new(1, 1, 1)
+lblTitle.TextSize = 21
+lblTitle.Font = Enum.Font.GothamBold
+lblTitle.TextXAlignment = Enum.TextXAlignment.Left
+lblTitle.ZIndex = 35
+lblTitle.Parent = headBar
+
+local btnMin = mkBtn(headBar, "−", UDim2.fromOffset(32, 30), UDim2.new(1, -76, 0, 9))
+local btnClose = mkBtn(headBar, "×", UDim2.fromOffset(32, 30), UDim2.new(1, -39, 0, 9))
+
+local reopenBtn = Instance.new("TextButton")
+reopenBtn.Name = "MapleReopen"
+reopenBtn.Size = UDim2.fromOffset(55, 55)
+reopenBtn.Position = UDim2.new(0, 20, 0.5, -27)
+reopenBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+reopenBtn.Text = "🍁"
+reopenBtn.TextSize = 27
+reopenBtn.Visible = false
+reopenBtn.ZIndex = 40
+reopenBtn.Parent = sg
+Instance.new("UICorner", reopenBtn).CornerRadius = UDim.new(1, 0)
+local reopenStroke = Instance.new("UIStroke", reopenBtn)
+reopenStroke.Color = orange
+reopenStroke.Thickness = 2
+
+local quickBtn = Instance.new("TextButton")
+quickBtn.Name = "MapleQuickLock"
+quickBtn.Size = UDim2.fromOffset(118, 42)
+quickBtn.Position = UDim2.new(0.5, -59, 0.15, 0)
+quickBtn.BackgroundColor3 = offCol
+quickBtn.TextColor3 = Color3.new(1, 1, 1)
+quickBtn.Text = "Lock : OFF"
+quickBtn.TextSize = 14
+quickBtn.Font = Enum.Font.GothamBold
+quickBtn.BorderSizePixel = 0
+quickBtn.Visible = false
+quickBtn.ZIndex = 45
+quickBtn.Parent = sg
+Instance.new("UICorner", quickBtn).CornerRadius = UDim.new(0, 10)
+local quickStroke = Instance.new("UIStroke", quickBtn)
+quickStroke.Color = orange
+quickStroke.Thickness = 1.5
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Name = "Content"
+scroll.Position = UDim2.fromOffset(12, 58)
+scroll.Size = UDim2.new(1, -24, 1, -70)
+scroll.BackgroundTransparency = 1
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThickness = 3
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+scroll.ZIndex = 12
+scroll.Parent = frame
+
+local list = Instance.new("UIListLayout", scroll)
+list.Padding = UDim.new(0, 9)
+list.SortOrder = Enum.SortOrder.LayoutOrder
+
+local function mkLbl(t)
+	local l = Instance.new("TextLabel")
+	l.Size = UDim2.new(1, -5, 0, 27)
+	l.BackgroundTransparency = 1
+	l.Text = t
+	l.TextColor3 = Color3.fromRGB(220, 220, 230)
+	l.TextSize = 13
+	l.Font = Enum.Font.GothamMedium
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.ZIndex = 15
+	l.Parent = scroll
+	return l
+end
+
+local function paintToggle(b, name, state)
+	b.Text = name .. " : " .. (state and "ON" or "OFF")
+	b.BackgroundColor3 = state and onCol or offCol
+end
+
+local function mkToggle(name, startVal, cb)
+	local st = startVal
+	local b = mkBtn(scroll, "", UDim2.new(1, 0, 0, 38), UDim2.new())
+	paintToggle(b, name, st)
+	addConn(b.MouseButton1Click, function()
+		st = not st
+		paintToggle(b, name, st)
+		cb(st)
+	end)
+	return function(v)
+		st = v
+		paintToggle(b, name, st)
+	end
+end
+
+local function clearEsp()
+	for p, h in pairs(espMap) do
+		if h then h:Destroy() end
+		espMap[p] = nil
+	end
+end
+
+-- fov section
+mkLbl("FOV SIZE")
+mkToggle("FOV Circle", showFov, function(v) showFov = v end)
+local fovLbl = mkLbl("Radius: " .. fov)
+
+local fovBar = Instance.new("Frame")
+fovBar.Size = UDim2.new(1, 0, 0, 12)
+fovBar.BackgroundColor3 = Color3.fromRGB(65, 65, 75)
+fovBar.BorderSizePixel = 0
+fovBar.ZIndex = 15
+fovBar.Parent = scroll
+Instance.new("UICorner", fovBar).CornerRadius = UDim.new(1, 0)
+
+local fovFill = Instance.new("Frame")
+fovFill.Size = UDim2.fromScale((fov - minFov) / (maxFov - minFov), 1)
+fovFill.BackgroundColor3 = orange
+fovFill.BorderSizePixel = 0
+fovFill.ZIndex = 16
+fovFill.Parent = fovBar
+Instance.new("UICorner", fovFill).CornerRadius = UDim.new(1, 0)
+
+-- aim section
+mkLbl("AIM SETTINGS")
+local syncAimBtn = mkToggle("Player Aim Assist", aimOn, function(v)
+	aimOn = v
+	quickBtn.Text = "Lock : " .. (v and "ON" or "OFF")
+	quickBtn.BackgroundColor3 = v and onCol or offCol
+end)
+
+local smoothLbl = mkLbl("Smoothness (Lock): " .. smoothPct .. "%")
+local smoothBar = Instance.new("Frame")
+smoothBar.Size = UDim2.new(1, 0, 0, 12)
+smoothBar.BackgroundColor3 = Color3.fromRGB(65, 65, 75)
+smoothBar.BorderSizePixel = 0
+smoothBar.ZIndex = 15
+smoothBar.Parent = scroll
+Instance.new("UICorner", smoothBar).CornerRadius = UDim.new(1, 0)
+
+local smoothFill = Instance.new("Frame")
+smoothFill.Size = UDim2.fromScale(smoothPct / 100, 1)
+smoothFill.BackgroundColor3 = orange
+smoothFill.BorderSizePixel = 0
+smoothFill.ZIndex = 16
+smoothFill.Parent = smoothBar
+Instance.new("UICorner", smoothFill).CornerRadius = UDim.new(1, 0)
+
+mkToggle("Lock Floating Button", quickLocked, function(v) quickLocked = v end)
+mkToggle("Floating Lock Button", quickOn, function(v)
+	quickOn = v
+	quickBtn.Visible = v
+end)
+mkToggle("Velocity Prediction", predOn, function(v) predOn = v end)
+
+local predLbl = mkLbl(string.format("Prediction (studs): %.2f", predScale))
+local predBox = Instance.new("TextBox")
+predBox.Size = UDim2.new(1, 0, 0, 32)
+predBox.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
+predBox.Text = string.format("%.2f", predScale)
+predBox.TextColor3 = Color3.fromRGB(235, 235, 245)
+predBox.TextSize = 14
+predBox.Font = Enum.Font.GothamBold
+predBox.ClearTextOnFocus = false
+predBox.BorderSizePixel = 0
+predBox.ZIndex = 15
+predBox.Parent = scroll
+Instance.new("UICorner", predBox).CornerRadius = UDim.new(0, 6)
+
+local predBar = Instance.new("Frame")
+predBar.Size = UDim2.new(1, 0, 0, 12)
+predBar.BackgroundColor3 = Color3.fromRGB(65, 65, 75)
+predBar.BorderSizePixel = 0
+predBar.ZIndex = 15
+predBar.Parent = scroll
+Instance.new("UICorner", predBar).CornerRadius = UDim.new(1, 0)
+
+local predFill = Instance.new("Frame")
+predFill.Size = UDim2.fromScale(math.clamp((predScale - minPred) / (maxPred - minPred), 0, 1), 1)
+predFill.BackgroundColor3 = orange
+predFill.BorderSizePixel = 0
+predFill.ZIndex = 16
+predFill.Parent = predBar
+Instance.new("UICorner", predFill).CornerRadius = UDim.new(1, 0)
+
+local function setPred(num, syncBox)
+	local c = math.clamp(num, minPred, maxPred)
+	predScale = math.floor(c * 100 + 0.5) / 100
+	local p = (predScale - minPred) / (maxPred - minPred)
+	predFill.Size = UDim2.fromScale(math.clamp(p, 0, 1), 1)
+	predLbl.Text = string.format("Prediction (studs): %.2f", predScale)
+	if syncBox then
+		predBox.Text = string.format("%.2f", predScale)
+	end
+end
+
+addConn(predBox.FocusLost, function()
+	local n = tonumber(predBox.Text)
+	if n then
+		setPred(n, true)
+	else
+		predBox.Text = string.format("%.2f", predScale)
+	end
+end)
+
+local aimModeB = mkBtn(scroll, "Aim Mode : " .. aimMode, UDim2.new(1, 0, 0, 38), UDim2.new())
+addConn(aimModeB.MouseButton1Click, function()
+	aimMode = (aimMode == "FirstPerson") and "ThirdPerson" or "FirstPerson"
+	aimModeB.Text = "Aim Mode : " .. aimMode
+end)
+
+local tgtModeB = mkBtn(scroll, "Target Mode : " .. targetMode, UDim2.new(1, 0, 0, 38), UDim2.new())
+addConn(tgtModeB.MouseButton1Click, function()
+	targetMode = (targetMode == "Nearest Crosshair") and "Nearest Player" or "Nearest Crosshair"
+	tgtModeB.Text = "Target Mode : " .. targetMode
+end)
+
+mkLbl("Target: Head -> HumanoidRootPart")
+
+-- esp section
+mkLbl("ESP SETTINGS")
+local syncEspBtn = mkToggle("Player ESP", espOn, function(v)
+	espOn = v
+	espTick = espRefresh
+	if not v then clearEsp() end
+end)
+mkToggle("Wall Check", wallCheck, function(v) wallCheck = v end)
+mkToggle("Team Check", teamCheck, function(v) teamCheck = v end)
+
+mkLbl("ESP: All other players (Refresh 1s)")
+mkLbl("1/no team: Red | Multi team: TeamColor")
+mkLbl("Keys: [Q] Aim | [E] ESP | [RShift] UI")
+
+local fovRing = Instance.new("Frame")
+fovRing.Name = "MapleFOV"
+fovRing.AnchorPoint = Vector2.new(0.5, 0.5)
+fovRing.Position = UDim2.fromScale(0.5, 0.5)
+fovRing.Size = UDim2.fromOffset(fov * 2, fov * 2)
+fovRing.BackgroundTransparency = 1
+fovRing.Visible = showFov
+fovRing.ZIndex = 5
+fovRing.Parent = sg
+Instance.new("UICorner", fovRing).CornerRadius = UDim.new(1, 0)
+local fovStroke = Instance.new("UIStroke", fovRing)
+fovStroke.Color = orange
+fovStroke.Thickness = 2
+
+local function multiTeam()
+	local seen = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p.Team then seen[p.Team] = true end
+	end
+	local n = 0
+	for _ in pairs(seen) do
+		n += 1
+		if n > 1 then return true end
+	end
+	return false
+end
+
+local function espColorFor(p)
+	if not multiTeam() then return espRed end
+	if p.Team and p.Team.TeamColor then return p.Team.TeamColor.Color end
+	return espRed
+end
+
+local function refreshEsp()
+	if not espOn or dead then
+		clearEsp()
+		return
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= plr and p.Character then
+			local hl = espMap[p]
+			if not hl or hl.Parent ~= p.Character then
+				if hl then hl:Destroy() end
+				hl = Instance.new("Highlight")
+				hl.Name = "MapleESP"
+				hl.Adornee = p.Character
+				hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+				hl.FillTransparency = 0.55
+				hl.OutlineTransparency = 0
+				hl.Parent = p.Character
+				espMap[p] = hl
+			end
+			local col = espColorFor(p)
+			hl.FillColor = col
+			hl.OutlineColor = col
+			hl.Enabled = true
+		elseif espMap[p] then
+			espMap[p]:Destroy()
+			espMap[p] = nil
+		end
+	end
+	for p, hl in pairs(espMap) do
+		if not p.Parent then
+			hl:Destroy()
+			espMap[p] = nil
+		end
+	end
+end
+
+addConn(Players.PlayerRemoving, function(p)
+	if espMap[p] then
+		espMap[p]:Destroy()
+		espMap[p] = nil
+	end
+end)
+
+local function validEnemy(p)
+	if p == plr then return false end
+	if teamCheck and plr.Team and p.Team then
+		return p.Team ~= plr.Team
+	end
+	return true
+end
+
+local function pickPart(ch)
+	if not ch then return nil end
+	local hum = ch:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return nil end
+	return ch:FindFirstChild("Head") or ch:FindFirstChild("HumanoidRootPart")
+end
+
+local function canSee(fromPos, toPos, tgtChar)
+	if not wallCheck then return true end
+	rayParams.FilterDescendantsInstances = plr.Character and { plr.Character } or {}
+	local hit = workspace:Raycast(fromPos, toPos - fromPos, rayParams)
+	if not hit then return true end
+	return hit.Instance:IsDescendantOf(tgtChar)
+end
+
+local function myRootPos()
+	local ch = plr.Character
+	if ch then
+		local root = ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChild("Head")
+		if root then return root.Position end
+	end
+	return cam and cam.CFrame.Position or Vector3.zero
+end
+
+local function findTarget()
+	if not cam then return nil end
+	local vp = cam.ViewportSize
+	local mid = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	local mePos = myRootPos()
+	local cPos = cam.CFrame.Position
+	local best = nil
+	local bestScore = math.huge
+	local rSq = fov * fov
+
+	for _, p in ipairs(Players:GetPlayers()) do
+		if validEnemy(p) and p.Character then
+			local pt = pickPart(p.Character)
+			if pt then
+				local pos = pt.Position
+				if predOn then
+					pos = pos + (pt.AssemblyLinearVelocity * predScale)
+				end
+				local sp, onScr = cam:WorldToViewportPoint(pos)
+				if onScr and sp.Z > 0 then
+					local dx = sp.X - mid.X
+					local dy = sp.Y - mid.Y
+					local d2 = dx * dx + dy * dy
+					if d2 <= rSq and canSee(cPos, pos, p.Character) then
+						local score = (targetMode == "Nearest Player") and (pos - mePos).Magnitude or math.sqrt(d2)
+						if score < bestScore then
+							bestScore = score
+							best = pos
+						end
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function smoothRate()
+	local t = math.clamp(smoothPct / 100, 0, 1)
+	local r = minSmooth + (maxSmooth - minSmooth) * (t ^ 1.35)
+	return (aimMode == "ThirdPerson") and (r * 1.35) or (r * 0.55)
+end
+
+addConn(RunService.RenderStepped, function(dt)
+	if dead then return end
+	fovRing.Visible = showFov and uiShow
+
+	if espOn then
+		espTick += dt
+		if espTick >= espRefresh then
+			espTick = 0
+			refreshEsp()
+		end
+	end
+
+	if aimOn and cam then
+		local aimPos = findTarget()
+		if aimPos then
+			local cur = cam.CFrame
+			local origin = cur.Position
+			if (aimPos - origin).Magnitude > 0.001 then
+				local goal = CFrame.lookAt(origin, aimPos, Vector3.yAxis)
+				if smoothPct >= 100 and aimMode == "ThirdPerson" then
+					cam.CFrame = goal
+				else
+					local a = math.clamp(1 - math.exp(-dt * smoothRate()), 0, 1)
+					cam.CFrame = cur:Lerp(goal, a)
+				end
+			end
+		end
+	end
+end)
+
+local dragFov, dragSmooth, dragPred = false, false, false
+
+local function moveFovBar(x)
+	local w = fovBar.AbsoluteSize.X
+	if w <= 0 then return end
+	local pct = math.clamp((x - fovBar.AbsolutePosition.X) / w, 0, 1)
+	fov = math.floor(minFov + pct * (maxFov - minFov))
+	fovFill.Size = UDim2.fromScale(pct, 1)
+	fovLbl.Text = "Radius: " .. fov
+	fovRing.Size = UDim2.fromOffset(fov * 2, fov * 2)
+end
+
+local function moveSmoothBar(x)
+	local w = smoothBar.AbsoluteSize.X
+	if w <= 0 then return end
+	local pct = math.clamp((x - smoothBar.AbsolutePosition.X) / w, 0, 1)
+	smoothPct = math.floor(pct * 100 + 0.5)
+	smoothFill.Size = UDim2.fromScale(smoothPct / 100, 1)
+	smoothLbl.Text = "Smoothness (Lock): " .. smoothPct .. "%"
+end
+
+local function movePredBar(x)
+	local w = predBar.AbsoluteSize.X
+	if w <= 0 then return end
+	local pct = math.clamp((x - predBar.AbsolutePosition.X) / w, 0, 1)
+	setPred(minPred + pct * (maxPred - minPred), true)
+end
+
+addConn(fovBar.InputBegan, function(inp)
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+		dragFov = true
+		moveFovBar(inp.Position.X)
+	end
+end)
+
+addConn(smoothBar.InputBegan, function(inp)
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+		dragSmooth = true
+		moveSmoothBar(inp.Position.X)
+	end
+end)
+
+addConn(predBar.InputBegan, function(inp)
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+		dragPred = true
+		movePredBar(inp.Position.X)
+	end
+end)
+
+addConn(UIS.InputChanged, function(inp)
+	if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
+		if dragFov then moveFovBar(inp.Position.X) end
+		if dragSmooth then moveSmoothBar(inp.Position.X) end
+		if dragPred then movePredBar(inp.Position.X) end
+	end
+end)
+
+addConn(UIS.InputEnded, function(inp)
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+		dragFov, dragSmooth, dragPred = false, false, false
+	end
+end)
+
+local function hookDrag(uiObj, onTap, lockCheck)
+	local moving = false
+	local slipped = false
+	local p0, s0, touchRef
+
+	addConn(uiObj.InputBegan, function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			slipped = false
+			p0 = inp.Position
+			s0 = uiObj.Position
+			touchRef = inp
+			moving = not (lockCheck and lockCheck())
+		end
+	end)
+
+	addConn(UIS.InputChanged, function(inp)
+		if not touchRef then return end
+		if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
+			if touchRef.UserInputType == Enum.UserInputType.Touch and inp ~= touchRef and inp.UserInputType ~= Enum.UserInputType.Touch then
+				return
+			end
+			local d = inp.Position - p0
+			if d.Magnitude > 5 then slipped = true end
+			if moving then
+				uiObj.Position = UDim2.new(s0.X.Scale, s0.X.Offset + d.X, s0.Y.Scale, s0.Y.Offset + d.Y)
+			end
+		end
+	end)
+
+	addConn(UIS.InputEnded, function(inp)
+		if not touchRef then return end
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			if not slipped and onTap then onTap() end
+			moving = false
+			touchRef = nil
+		end
+	end)
+end
+
+local function syncWin()
+	frame.Visible = uiShow and not uiMini
+	reopenBtn.Visible = uiShow and uiMini
+end
+
+hookDrag(headBar)
+hookDrag(reopenBtn, function()
+	uiMini = false
+	syncWin()
+end)
+hookDrag(quickBtn, function()
+	aimOn = not aimOn
+	syncAimBtn(aimOn)
+	quickBtn.Text = "Lock : " .. (aimOn and "ON" or "OFF")
+	quickBtn.BackgroundColor3 = aimOn and onCol or offCol
+end, function()
+	return quickLocked
+end)
+
+addConn(btnMin.MouseButton1Click, function()
+	uiMini = true
+	syncWin()
+end)
+
+addConn(reopenBtn.MouseButton1Click, function()
+	uiMini = false
+	syncWin()
+end)
+
+addConn(UIS.InputBegan, function(inp, sink)
+	if sink or dead then return end
+	if inp.KeyCode == keyAim then
+		aimOn = not aimOn
+		syncAimBtn(aimOn)
+		quickBtn.Text = "Lock : " .. (aimOn and "ON" or "OFF")
+		quickBtn.BackgroundColor3 = aimOn and onCol or offCol
+	elseif inp.KeyCode == keyEsp then
+		espOn = not espOn
+		syncEspBtn(espOn)
+		espTick = espRefresh
+		if not espOn then clearEsp() end
+	elseif inp.KeyCode == keyUi then
+		uiShow = not uiShow
+		syncWin()
+	end
+end)
+
+local function cleanup()
+	if dead then return end
+	dead = true
+	aimOn, espOn, quickOn = false, false, false
+	dragFov, dragSmooth, dragPred = false, false, false
+	clearEsp()
+	for _, c in ipairs(conns) do
+		if c.Connected then c:Disconnect() end
+	end
+	table.clear(conns)
+	sg:Destroy()
+end
+
+addConn(btnClose.MouseButton1Click, cleanup)
+
+fovRing.Visible = showFov
+quickBtn.Visible = quickOn
+syncWin()
+print("[Maple] UI successfully loaded!")

@@ -1,0 +1,594 @@
+--==================================================
+-- MAPLE AIM | HIGHLIGHT ESP + CUSTOM COLOR + RANGE
+-- FULL INTEGRATED SCRIPT WITH ANTICHEAT BYPASS
+--==================================================
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Teams = game:GetService("Teams")
+local TweenService = game:GetService("TweenService")
+
+local plr = Players.LocalPlayer
+local pgui = plr:WaitForChild("PlayerGui")
+local cam = workspace.CurrentCamera
+
+--==================================================
+-- SETTINGS
+--==================================================
+
+local fov = 150
+local minFov = 50
+local maxFov = 400
+
+local aimOn = false
+local espOn = false
+local quickOn = false
+local quickLocked = false
+local predOn = true
+local wallCheck = false
+local teamCheck = false
+local showFov = true
+
+local targetMode = "Nearest Crosshair"
+local aimMode = "FirstPerson"
+
+local LOCK_REFRESH_INTERVAL = 0.04
+local ESP_REFRESH_INTERVAL = 0.5
+
+local espTick = 0
+local lockRefreshTimer = 0
+
+local smoothPct = 55
+local minSmooth = 0
+local maxSmooth = 100
+
+local minPred = 0
+local maxPred = 15
+local predScale = 0.03
+
+-- ESP customization
+local espMode = "Everyone"
+local espColorMode = "Default"
+
+local customRed = 255
+local customGreen = 130
+local customBlue = 30
+
+local customEspColor = Color3.fromRGB(
+    customRed,
+    customGreen,
+    customBlue
+)
+
+-- ESP RANGE
+local espRangeMode = "Default"
+local customEspRange = 1000
+local DEFAULT_ESP_RANGE = 1000
+
+local uiShow = true
+local uiMini = false
+local dead = false
+
+local keyAim = Enum.KeyCode.Q
+local keyEsp = Enum.KeyCode.E
+local keyUi = Enum.KeyCode.RightShift
+
+local orange = Color3.fromRGB(255, 130, 30)
+local onCol = Color3.fromRGB(115, 70, 43)
+local offCol = Color3.fromRGB(49, 49, 61)
+local darkCol = Color3.fromRGB(24, 24, 31)
+local espRed = Color3.fromRGB(255, 0, 0)
+
+local conns = {}
+local playerConns = {}
+local characterConns = {}
+local teamConns = {}
+
+local espMap = {}
+local espGeneration = {}
+
+local partCache = {}
+
+local currentTarget = nil
+local currentTargetPart = nil
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
+
+local controlledHumanoid = nil
+local previousAutoRotate = nil
+
+local syncEspBtn
+local syncAimBtn
+local refreshEsp
+
+local espModeButton
+local espColorButton
+local colorPreview
+local customColorContainer
+
+local espRangeButton
+local customRangeContainer
+
+--==================================================
+-- BYPASS SETTINGS
+--==================================================
+
+local bypassConfig = {
+    GodMode = false,
+    Fly = false,
+    NoClip = false,
+    Speed = 50,
+    AntiKnockback = true
+}
+
+local localCharacter = plr.Character
+local localHumanoid = localCharacter and localCharacter:FindFirstChildOfClass("Humanoid")
+local localRoot = localCharacter and localCharacter:FindFirstChild("HumanoidRootPart")
+local BV = nil
+
+--==================================================
+-- CLEAN OLD GUI
+--==================================================
+
+local oldGui = pgui:FindFirstChild("MapleAim")
+
+if oldGui then
+    oldGui:Destroy()
+end
+
+local function addConn(sig, fn)
+    local c = sig:Connect(fn)
+    table.insert(conns, c)
+    return c
+end
+
+addConn(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+    if workspace.CurrentCamera then
+        cam = workspace.CurrentCamera
+        lockRefreshTimer = 0
+        table.clear(partCache)
+    end
+end)
+
+--==================================================
+-- GUI
+--==================================================
+
+local sg = Instance.new("ScreenGui")
+sg.Name = "MapleAim"
+sg.ResetOnSpawn = false
+sg.IgnoreGuiInset = true
+sg.DisplayOrder = 999
+sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+sg.Parent = pgui
+
+local frame = Instance.new("Frame")
+frame.Name = "MainFrame"
+frame.Size = UDim2.fromOffset(320, 485)
+frame.Position = UDim2.new(0.5, -160, 0.5, -150)
+frame.BackgroundColor3 = darkCol
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.ZIndex = 10
+frame.Parent = sg
+
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 22)
+
+local frameStroke = Instance.new("UIStroke")
+frameStroke.Color = orange
+frameStroke.Thickness = 1.2
+frameStroke.Transparency = 0.12
+frameStroke.Parent = frame
+
+local function mkBtn(parent, txt, sz, pos)
+    local b = Instance.new("TextButton")
+    b.Size = sz
+    b.Position = pos
+    b.BackgroundColor3 = offCol
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.Text = txt
+    b.TextSize = 15
+    b.Font = Enum.Font.GothamBold
+    b.BorderSizePixel = 0
+    b.ZIndex = 35
+    b.Parent = parent
+
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
+
+    return b
+end
+
+local headBar = Instance.new("Frame")
+headBar.Name = "Header"
+headBar.Size = UDim2.new(1, 0, 0, 48)
+headBar.BackgroundColor3 = darkCol
+headBar.BorderSizePixel = 0
+headBar.Active = true
+headBar.ZIndex = 30
+headBar.Parent = frame
+
+Instance.new("UICorner", headBar).CornerRadius = UDim.new(0, 22)
+
+local headStroke = Instance.new("UIStroke")
+headStroke.Color = orange
+headStroke.Thickness = 1
+headStroke.Transparency = 0.35
+headStroke.Parent = headBar
+
+local lblTitle = Instance.new("TextLabel")
+lblTitle.Size = UDim2.new(0.6, 0, 1, 0)
+lblTitle.Position = UDim2.fromOffset(13, 0)
+lblTitle.BackgroundTransparency = 1
+lblTitle.Text = "Maple 🍁"
+lblTitle.TextColor3 = Color3.new(1, 1, 1)
+lblTitle.TextSize = 21
+lblTitle.Font = Enum.Font.GothamBold
+lblTitle.TextXAlignment = Enum.TextXAlignment.Left
+lblTitle.ZIndex = 35
+lblTitle.Parent = headBar
+
+local btnMin = mkBtn(
+    headBar,
+    "−",
+    UDim2.fromOffset(32, 30),
+    UDim2.new(1, -76, 0, 9)
+)
+
+local btnClose = mkBtn(
+    headBar,
+    "×",
+    UDim2.fromOffset(32, 30),
+    UDim2.new(1, -39, 0, 9)
+)
+
+local reopenBtn = Instance.new("TextButton")
+reopenBtn.Name = "MapleReopen"
+reopenBtn.Size = UDim2.fromOffset(55, 55)
+reopenBtn.Position = UDim2.new(0, 20, 0.5, -27)
+reopenBtn.BackgroundColor3 = darkCol
+reopenBtn.Text = "🍁"
+reopenBtn.TextSize = 27
+reopenBtn.Visible = false
+reopenBtn.ZIndex = 40
+reopenBtn.Parent = sg
+
+Instance.new("UICorner", reopenBtn).CornerRadius = UDim.new(0, 18)
+
+local reopenStroke = Instance.new("UIStroke", reopenBtn)
+reopenStroke.Color = orange
+reopenStroke.Thickness = 1.5
+
+local quickBtn = Instance.new("TextButton")
+quickBtn.Name = "MapleQuickLock"
+quickBtn.Size = UDim2.fromOffset(118, 42)
+quickBtn.Position = UDim2.new(0.5, -59, 0.15, 0)
+quickBtn.BackgroundColor3 = offCol
+quickBtn.TextColor3 = Color3.new(1, 1, 1)
+quickBtn.Text = "Lock : OFF"
+quickBtn.TextSize = 14
+quickBtn.Font = Enum.Font.GothamBold
+quickBtn.BorderSizePixel = 0
+quickBtn.Visible = false
+quickBtn.ZIndex = 45
+quickBtn.Parent = sg
+
+Instance.new("UICorner", quickBtn).CornerRadius = UDim.new(0, 10)
+
+local quickStroke = Instance.new("UIStroke", quickBtn)
+quickStroke.Color = orange
+quickStroke.Thickness = 1.5
+
+local dragZones = {}
+
+local function makeDragZone(name, size, position)
+    local zone = Instance.new("TextButton")
+    zone.Name = name
+    zone.Size = size
+    zone.Position = position
+    zone.BackgroundTransparency = 1
+    zone.Text = ""
+    zone.BorderSizePixel = 0
+    zone.AutoButtonColor = false
+    zone.Active = true
+    zone.ZIndex = 25
+    zone.Parent = frame
+
+    table.insert(dragZones, zone)
+
+    return zone
+end
+
+makeDragZone(
+    "DragTop",
+    UDim2.new(1, 0, 0, 5),
+    UDim2.new(0, 0, 0, 0)
+)
+
+makeDragZone(
+    "DragBottom",
+    UDim2.new(1, 0, 0, 5),
+    UDim2.new(0, 0, 1, -5)
+)
+
+makeDragZone(
+    "DragLeft",
+    UDim2.new(0, 5, 1, -10),
+    UDim2.new(0, 0, 0, 5)
+)
+
+makeDragZone(
+    "DragRight",
+    UDim2.new(0, 5, 1, -10),
+    UDim2.new(1, -5, 0, 5)
+)
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Name = "Content"
+scroll.Position = UDim2.fromOffset(12, 58)
+scroll.Size = UDim2.new(1, -24, 1, -70)
+scroll.BackgroundTransparency = 1
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThickness = 3
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+scroll.ZIndex = 12
+scroll.Parent = frame
+
+local list = Instance.new("UIListLayout", scroll)
+list.Padding = UDim.new(0, 9)
+list.SortOrder = Enum.SortOrder.LayoutOrder
+
+local function mkLbl(t)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -5, 0, 27)
+    l.BackgroundTransparency = 1
+    l.Text = t
+    l.TextColor3 = Color3.fromRGB(220, 220, 230)
+    l.TextSize = 13
+    l.Font = Enum.Font.GothamMedium
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.ZIndex = 15
+    l.Parent = scroll
+
+    return l
+end
+
+local function paintToggle(b, name, state)
+    b.Text = name .. " : " .. (state and "ON" or "OFF")
+    b.BackgroundColor3 = state and onCol or offCol
+end
+
+local function mkToggle(name, startVal, cb)
+    local state = startVal
+
+    local b = mkBtn(
+        scroll,
+        "",
+        UDim2.new(1, 0, 0, 38),
+        UDim2.new()
+    )
+
+    paintToggle(b, name, state)
+
+    addConn(b.Activated, function()
+        state = not state
+        paintToggle(b, name, state)
+        cb(state)
+    end)
+
+    return function(v)
+        state = v
+        paintToggle(b, name, state)
+    end
+end
+
+--==================================================
+-- TEAM COLOR / ESP COLOR / ESP RANGE
+--==================================================
+
+local function multiTeam()
+    local count = 0
+
+    for _, team in ipairs(Teams:GetTeams()) do
+        if team:IsA("Team") then
+            count += 1
+        end
+    end
+
+    return count > 1
+end
+
+local function isEspEnemy(player)
+    if player == plr then
+        return false
+    end
+
+    if plr.Team and player.Team then
+        return player.Team ~= plr.Team
+    end
+
+    return true
+end
+
+-- ESP RANGE HELPERS
+
+local function getLocalRoot()
+    local character = plr.Character
+
+    return character
+        and character:FindFirstChild("HumanoidRootPart")
+end
+
+local function getEspRangeLimit()
+    if espRangeMode == "Custom" then
+        return math.clamp(customEspRange, 300, 5000)
+    end
+
+    return DEFAULT_ESP_RANGE
+end
+
+local function isWithinEspRange(player)
+    local localRoot = getLocalRoot()
+    local character = player.Character
+    local targetRoot = character
+        and character:FindFirstChild("HumanoidRootPart")
+
+    if not localRoot or not targetRoot then
+        return false
+    end
+
+    local distance = (
+        targetRoot.Position - localRoot.Position
+    ).Magnitude
+
+    return distance <= getEspRangeLimit()
+end
+
+local function shouldShowEsp(player)
+    if player == plr or not isWithinEspRange(player) then
+        return false
+    end
+
+    if espMode == "Enemy only" then
+        return isEspEnemy(player)
+    end
+
+    return true
+end
+
+local function defaultEspColorFor(player)
+    if not multiTeam() then
+        return espRed
+    end
+
+    if player.Team then
+        return player.Team.TeamColor.Color
+    end
+
+    return espRed
+end
+
+local function espColorFor(player)
+    if espColorMode == "Custom" then
+        return customEspColor
+    end
+
+    return defaultEspColorFor(player)
+end
+
+local function updateCustomColor()
+    customEspColor = Color3.fromRGB(
+        math.clamp(customRed, 0, 255),
+        math.clamp(customGreen, 0, 255),
+        math.clamp(customBlue, 0, 255)
+    )
+
+    if colorPreview then
+        colorPreview.BackgroundColor3 = customEspColor
+    end
+
+    if espOn then
+        for player, highlight in pairs(espMap) do
+            if highlight and highlight.Parent then
+                highlight.FillColor = espColorFor(player)
+                highlight.OutlineColor = espColorFor(player)
+            end
+        end
+    end
+end
+
+--==================================================
+-- HIGHLIGHT ESP MANAGEMENT
+--==================================================
+
+local function destroyPlayerEsp(player)
+    local highlight = espMap[player]
+
+    if highlight then
+        espMap[player] = nil
+
+        pcall(function()
+            highlight.Enabled = false
+            highlight:Destroy()
+        end)
+    end
+end
+
+local function hidePlayerEsp(player)
+    local highlight = espMap[player]
+
+    if highlight then
+        pcall(function()
+            highlight.Enabled = false
+        end)
+    end
+end
+
+local function clearEsp()
+    for player in pairs(espMap) do
+        destroyPlayerEsp(player)
+    end
+end
+
+local function isCharacterAlive(player, character)
+    if not player or player.Parent == nil or player == plr then
+        return false
+    end
+
+    if not character or character.Parent == nil
+        or not character:IsDescendantOf(workspace) then
+        return false
+    end
+
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local root = character:FindFirstChild("HumanoidRootPart")
+
+    return humanoid ~= nil
+        and humanoid.Health > 0
+        and root ~= nil
+        and root:IsA("BasePart")
+end
+
+local function createHighlight(player, character)
+    if not espOn or dead then
+        return nil
+    end
+
+    if not shouldShowEsp(player) then
+        hidePlayerEsp(player)
+        return nil
+    end
+
+    if not isCharacterAlive(player, character) then
+        return nil
+    end
+
+    local existing = espMap[player]
+    local color = espColorFor(player)
+
+    if existing then
+        if existing.Parent == character
+            and existing.Adornee == character then
+
+            existing.Enabled = true
+            existing.OutlineColor = color
+            existing.FillColor = color
+
+            return existing
+        end
+
+        destroyPlayerEsp(player)
+    end
+
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "MaplePlayerESP"
+    highlight.Adornee = character
+    highlight.Enabled = true
+
+    highlight.FillColor = color
+    highlight.OutlineColor = color
+
+    highlight.FillTransparency = 

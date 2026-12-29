@@ -1,13 +1,12 @@
 --==================================================
 -- MAPLE AIM | HIGHLIGHT ESP + CUSTOM COLOR + RANGE
--- FULL INTEGRATED SCRIPT WITH ANTICHEAT BYPASS
+-- FULL INTEGRATED SCRIPT
 --==================================================
 
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local Teams = game:GetService("Teams")
-local TweenService = game:GetService("TweenService")
 
 local plr = Players.LocalPlayer
 local pgui = plr:WaitForChild("PlayerGui")
@@ -111,23 +110,6 @@ local customColorContainer
 
 local espRangeButton
 local customRangeContainer
-
---==================================================
--- BYPASS SETTINGS
---==================================================
-
-local bypassConfig = {
-    GodMode = false,
-    Fly = false,
-    NoClip = false,
-    Speed = 50,
-    AntiKnockback = true
-}
-
-local localCharacter = plr.Character
-local localHumanoid = localCharacter and localCharacter:FindFirstChildOfClass("Humanoid")
-local localRoot = localCharacter and localCharacter:FindFirstChild("HumanoidRootPart")
-local BV = nil
 
 --==================================================
 -- CLEAN OLD GUI
@@ -591,4 +573,1608 @@ local function createHighlight(player, character)
     highlight.FillColor = color
     highlight.OutlineColor = color
 
-    highlight.FillTransparency = 
+    highlight.FillTransparency = 1
+    highlight.OutlineTransparency = 0
+
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = character
+
+    espMap[player] = highlight
+
+    return highlight
+end
+
+local function updateSinglePlayerEsp(player)
+    if not espOn or dead then
+        hidePlayerEsp(player)
+        return
+    end
+
+    if not shouldShowEsp(player) then
+        hidePlayerEsp(player)
+        return
+    end
+
+    local character = player.Character
+
+    if not isCharacterAlive(player, character) then
+        hidePlayerEsp(player)
+        return
+    end
+
+    createHighlight(player, character)
+end
+
+refreshEsp = function()
+    if not espOn or dead then
+        return
+    end
+
+    local activePlayers = {}
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= plr then
+            activePlayers[player] = true
+
+            if shouldShowEsp(player) then
+                updateSinglePlayerEsp(player)
+            else
+                hidePlayerEsp(player)
+            end
+        end
+    end
+
+    for player in pairs(espMap) do
+        if not activePlayers[player] or player.Parent == nil then
+            destroyPlayerEsp(player)
+        end
+    end
+end
+
+local function setEspEnabled(state)
+    espOn = state
+    espTick = 0
+
+    if syncEspBtn then
+        syncEspBtn(espOn)
+    end
+
+    if espOn then
+        refreshEsp()
+    else
+        clearEsp()
+    end
+end
+
+--==================================================
+-- HIGHLIGHT ESP UPDATE
+--==================================================
+
+addConn(RunService.Heartbeat, function()
+    if dead or not espOn then
+        return
+    end
+
+    for player, highlight in pairs(espMap) do
+        if player.Parent == nil then
+            destroyPlayerEsp(player)
+
+        elseif not shouldShowEsp(player) then
+            hidePlayerEsp(player)
+
+        else
+            local character = player.Character
+
+            if not isCharacterAlive(player, character) then
+                hidePlayerEsp(player)
+
+            elseif highlight.Parent ~= character
+                or highlight.Adornee ~= character then
+
+                createHighlight(player, character)
+
+            else
+                local color = espColorFor(player)
+
+                highlight.FillColor = color
+                highlight.OutlineColor = color
+                highlight.Enabled = true
+            end
+        end
+    end
+end)
+
+--==================================================
+-- SLIDER
+--==================================================
+
+local function makeSlider(
+    label,
+    value,
+    minValue,
+    maxValue,
+    decimals,
+    callback,
+    parent
+)
+    parent = parent or scroll
+
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 32)
+    row.BackgroundTransparency = 1
+    row.ZIndex = 15
+    row.Parent = parent
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -85, 1, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = label
+    lbl.TextColor3 = Color3.fromRGB(220, 220, 230)
+    lbl.TextSize = 13
+    lbl.Font = Enum.Font.GothamMedium
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 16
+    lbl.Parent = row
+
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.fromOffset(80, 28)
+    box.Position = UDim2.new(1, -80, 0, 2)
+    box.BackgroundColor3 = Color3.fromRGB(36, 36, 46)
+    box.Text = tostring(value)
+    box.TextColor3 = Color3.fromRGB(255, 255, 255)
+    box.TextSize = 14
+    box.Font = Enum.Font.GothamBold
+    box.ClearTextOnFocus = false
+    box.BorderSizePixel = 0
+    box.ZIndex = 17
+    box.Parent = row
+
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(1, 0, 0, 12)
+    bar.BackgroundColor3 = Color3.fromRGB(65, 65, 75)
+    bar.BorderSizePixel = 0
+    bar.ZIndex = 15
+    bar.Parent = parent
+
+    Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
+
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.fromScale(
+        math.clamp((value - minValue) / (maxValue - minValue), 0, 1),
+        1
+    )
+    fill.BackgroundColor3 = orange
+    fill.BorderSizePixel = 0
+    fill.ZIndex = 16
+    fill.Parent = bar
+
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+    local current = value
+    local dragging = false
+    local activeInput = nil
+
+    local function formatNumber(n)
+        if decimals == 0 then
+            return tostring(math.floor(n + 0.5))
+        end
+
+        return string.format("%." .. decimals .. "f", n)
+    end
+
+    local function setValue(n, syncBox)
+        if typeof(n) ~= "number" then
+            return
+        end
+
+        n = math.clamp(n, minValue, maxValue)
+
+        local factor = 10 ^ decimals
+        current = math.floor(n * factor + 0.5) / factor
+
+        local pct = (current - minValue) / (maxValue - minValue)
+
+        fill.Size = UDim2.fromScale(
+            math.clamp(pct, 0, 1),
+            1
+        )
+
+        if syncBox then
+            box.Text = formatNumber(current)
+        end
+
+        callback(current)
+    end
+
+    addConn(box.FocusLost, function()
+        local n = tonumber(box.Text)
+
+        if n then
+            setValue(n, true)
+        else
+            box.Text = formatNumber(current)
+        end
+    end)
+
+    local function moveSlider(x)
+        local width = bar.AbsoluteSize.X
+
+        if width <= 0 then
+            return
+        end
+
+        local pct = math.clamp(
+            (x - bar.AbsolutePosition.X) / width,
+            0,
+            1
+        )
+
+        setValue(
+            minValue + pct * (maxValue - minValue),
+            true
+        )
+    end
+
+    addConn(bar.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+
+            dragging = true
+            activeInput = input
+            moveSlider(input.Position.X)
+        end
+    end)
+
+    addConn(UIS.InputChanged, function(input)
+        if not dragging then
+            return
+        end
+
+        if activeInput
+            and activeInput.UserInputType == Enum.UserInputType.Touch then
+
+            if input == activeInput then
+                moveSlider(input.Position.X)
+            end
+
+        elseif input.UserInputType == Enum.UserInputType.MouseMovement then
+            moveSlider(input.Position.X)
+        end
+    end)
+
+    addConn(UIS.InputEnded, function(input)
+        if activeInput and input == activeInput then
+            dragging = false
+            activeInput = nil
+
+        elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+            activeInput = nil
+        end
+    end)
+
+    return function(n)
+        setValue(n, true)
+    end
+end
+
+--==================================================
+-- AIM TARGET MANAGEMENT
+--==================================================
+
+local function releaseTarget()
+    currentTarget = nil
+    currentTargetPart = nil
+end
+
+local function restoreAutoRotate()
+    if controlledHumanoid and controlledHumanoid.Parent then
+        if previousAutoRotate ~= nil then
+            controlledHumanoid.AutoRotate = previousAutoRotate
+        end
+    end
+
+    controlledHumanoid = nil
+    previousAutoRotate = nil
+end
+
+local function setThirdPersonRotation(enabled)
+    local character = plr.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+    if not enabled or not humanoid then
+        restoreAutoRotate()
+        return
+    end
+
+    if controlledHumanoid ~= humanoid then
+        restoreAutoRotate()
+
+        controlledHumanoid = humanoid
+        previousAutoRotate = humanoid.AutoRotate
+    end
+
+    humanoid.AutoRotate = false
+end
+
+local function updateQuickButton()
+    quickBtn.Text = aimOn and "Lock : ON" or "Lock : OFF"
+    quickBtn.BackgroundColor3 = aimOn and onCol or offCol
+end
+
+local function setAimEnabled(state)
+    aimOn = state
+    releaseTarget()
+
+    lockRefreshTimer = 0
+    table.clear(partCache)
+
+    if not aimOn then
+        restoreAutoRotate()
+    end
+
+    if syncAimBtn then
+        syncAimBtn(aimOn)
+    end
+
+    updateQuickButton()
+end
+
+--==================================================
+-- UI SETTINGS
+--==================================================
+
+mkLbl("FOV SIZE")
+
+mkToggle("FOV Circle", showFov, function(v)
+    showFov = v
+end)
+
+makeSlider("Radius", fov, minFov, maxFov, 0, function(v)
+    fov = v
+end)
+
+mkLbl("AIM SETTINGS")
+
+syncAimBtn = mkToggle("Player Aim Assist", aimOn, function(v)
+    setAimEnabled(v)
+end)
+
+makeSlider("Smoothness", smoothPct, minSmooth, maxSmooth, 0, function(v)
+    smoothPct = v
+end)
+
+mkToggle("Lock Floating Button", quickLocked, function(v)
+    quickLocked = v
+end)
+
+mkToggle("Floating Lock Button", quickOn, function(v)
+    quickOn = v
+    quickBtn.Visible = v
+end)
+
+mkToggle("Velocity Prediction", predOn, function(v)
+    predOn = v
+end)
+
+makeSlider("Prediction", predScale, minPred, maxPred, 2, function(v)
+    predScale = v
+end)
+
+local predNote = Instance.new("TextLabel")
+predNote.Size = UDim2.new(1, -5, 0, 30)
+predNote.BackgroundTransparency = 1
+predNote.Text = "I Recommended 0.03 so it have no delay"
+predNote.TextColor3 = Color3.fromRGB(185, 185, 195)
+predNote.TextSize = 11
+predNote.Font = Enum.Font.Gotham
+predNote.TextXAlignment = Enum.TextXAlignment.Left
+predNote.TextWrapped = true
+predNote.ZIndex = 15
+predNote.Parent = scroll
+
+local aimModeB = mkBtn(
+    scroll,
+    "Aim Mode : " .. aimMode,
+    UDim2.new(1, 0, 0, 38),
+    UDim2.new()
+)
+
+addConn(aimModeB.Activated, function()
+    aimMode = aimMode == "FirstPerson"
+        and "ThirdPerson"
+        or "FirstPerson"
+
+    if aimMode ~= "ThirdPerson" then
+        restoreAutoRotate()
+    end
+
+    aimModeB.Text = "Aim Mode : " .. aimMode
+end)
+
+local tgtModeB = mkBtn(
+    scroll,
+    "Target Mode : " .. targetMode,
+    UDim2.new(1, 0, 0, 38),
+    UDim2.new()
+)
+
+addConn(tgtModeB.Activated, function()
+    targetMode = targetMode == "Nearest Crosshair"
+        and "Nearest Player"
+        or "Nearest Crosshair"
+
+    tgtModeB.Text = "Target Mode : " .. targetMode
+    releaseTarget()
+end)
+
+mkLbl("Target: Auto Visible Part")
+mkLbl("ESP SETTINGS")
+
+syncEspBtn = mkToggle("Player ESP", espOn, function(v)
+    setEspEnabled(v)
+end)
+
+--==================================================
+-- ESP MODE SWITCH
+--==================================================
+
+espModeButton = mkBtn(
+    scroll,
+    "ESP Mode : " .. espMode,
+    UDim2.new(1, 0, 0, 38),
+    UDim2.new()
+)
+
+addConn(espModeButton.Activated, function()
+    if espMode == "Everyone" then
+        espMode = "Enemy only"
+    else
+        espMode = "Everyone"
+    end
+
+    espModeButton.Text = "ESP Mode : " .. espMode
+
+    if espOn then
+        refreshEsp()
+    end
+end)
+
+--==================================================
+-- ESP COLOR SWITCH
+--==================================================
+
+espColorButton = mkBtn(
+    scroll,
+    "ESP Color : " .. espColorMode,
+    UDim2.new(1, 0, 0, 38),
+    UDim2.new()
+)
+
+-- Color preview squircle
+local previewRow = Instance.new("Frame")
+previewRow.Name = "ESPColorPreviewRow"
+previewRow.Size = UDim2.new(1, 0, 0, 34)
+previewRow.BackgroundTransparency = 1
+previewRow.ZIndex = 15
+previewRow.Parent = scroll
+
+local previewLabel = Instance.new("TextLabel")
+previewLabel.Size = UDim2.new(1, -48, 1, 0)
+previewLabel.BackgroundTransparency = 1
+previewLabel.Text = "Current ESP Color"
+previewLabel.TextColor3 = Color3.fromRGB(220, 220, 230)
+previewLabel.TextSize = 13
+previewLabel.Font = Enum.Font.GothamMedium
+previewLabel.TextXAlignment = Enum.TextXAlignment.Left
+previewLabel.ZIndex = 16
+previewLabel.Parent = previewRow
+
+colorPreview = Instance.new("Frame")
+colorPreview.Name = "ESPColorSquircle"
+colorPreview.Size = UDim2.fromOffset(34, 28)
+colorPreview.Position = UDim2.new(1, -39, 0, 3)
+colorPreview.BackgroundColor3 = customEspColor
+colorPreview.BorderSizePixel = 0
+colorPreview.ZIndex = 18
+colorPreview.Parent = previewRow
+
+Instance.new("UICorner", colorPreview).CornerRadius = UDim.new(0, 10)
+
+local previewStroke = Instance.new("UIStroke")
+previewStroke.Color = Color3.fromRGB(235, 235, 245)
+previewStroke.Thickness = 1.2
+previewStroke.Transparency = 0.15
+previewStroke.Parent = colorPreview
+
+--==================================================
+-- CUSTOM COLOR SLIDERS CONTAINER
+--==================================================
+
+customColorContainer = Instance.new("Frame")
+customColorContainer.Name = "CustomESPColorSettings"
+customColorContainer.Size = UDim2.new(1, 0, 0, 0)
+customColorContainer.BackgroundTransparency = 1
+customColorContainer.BorderSizePixel = 0
+customColorContainer.ClipsDescendants = true
+customColorContainer.Visible = false
+customColorContainer.ZIndex = 15
+customColorContainer.Parent = scroll
+
+local customColorLayout = Instance.new("UIListLayout")
+customColorLayout.Padding = UDim.new(0, 7)
+customColorLayout.SortOrder = Enum.SortOrder.LayoutOrder
+customColorLayout.Parent = customColorContainer
+
+local function updateCustomContainer()
+    if espColorMode == "Custom" then
+        customColorContainer.Visible = true
+        customColorContainer.Size = UDim2.new(
+            1,
+            0,
+            0,
+            customColorLayout.AbsoluteContentSize.Y
+        )
+    else
+        customColorContainer.Visible = false
+        customColorContainer.Size = UDim2.new(1, 0, 0, 0)
+    end
+end
+
+addConn(
+    customColorLayout:GetPropertyChangedSignal("AbsoluteContentSize"),
+    updateCustomContainer
+)
+
+makeSlider(
+    "Red",
+    customRed,
+    0,
+    255,
+    0,
+    function(v)
+        customRed = v
+        updateCustomColor()
+    end,
+    customColorContainer
+)
+
+makeSlider(
+    "Green",
+    customGreen,
+    0,
+    255,
+    0,
+    function(v)
+        customGreen = v
+        updateCustomColor()
+    end,
+    customColorContainer
+)
+
+makeSlider(
+    "Blue",
+    customBlue,
+    0,
+    255,
+    0,
+    function(v)
+        customBlue = v
+        updateCustomColor()
+    end,
+    customColorContainer
+)
+
+addConn(espColorButton.Activated, function()
+    if espColorMode == "Default" then
+        espColorMode = "Custom"
+    else
+        espColorMode = "Default"
+    end
+
+    espColorButton.Text = "ESP Color : " .. espColorMode
+
+    updateCustomContainer()
+    updateCustomColor()
+
+    if espOn then
+        refreshEsp()
+    end
+end)
+
+updateCustomContainer()
+updateCustomColor()
+
+--==================================================
+-- ESP RANGE SWITCH + CUSTOM SLIDER
+--==================================================
+
+espRangeButton = mkBtn(
+    scroll,
+    "ESP Range : " .. espRangeMode,
+    UDim2.new(1, 0, 0, 38),
+    UDim2.new()
+)
+
+customRangeContainer = Instance.new("Frame")
+customRangeContainer.Name = "CustomESPRangeSettings"
+customRangeContainer.Size = UDim2.new(1, 0, 0, 0)
+customRangeContainer.BackgroundTransparency = 1
+customRangeContainer.BorderSizePixel = 0
+customRangeContainer.ClipsDescendants = true
+customRangeContainer.Visible = false
+customRangeContainer.ZIndex = 15
+customRangeContainer.Parent = scroll
+
+local customRangeLayout = Instance.new("UIListLayout")
+customRangeLayout.Padding = UDim.new(0, 7)
+customRangeLayout.SortOrder = Enum.SortOrder.LayoutOrder
+customRangeLayout.Parent = customRangeContainer
+
+local function updateCustomRangeContainer()
+    if espRangeMode == "Custom" then
+        customRangeContainer.Visible = true
+        customRangeContainer.Size = UDim2.new(
+            1,
+            0,
+            0,
+            customRangeLayout.AbsoluteContentSize.Y
+        )
+    else
+        customRangeContainer.Visible = false
+        customRangeContainer.Size = UDim2.new(1, 0, 0, 0)
+    end
+end
+
+addConn(
+    customRangeLayout:GetPropertyChangedSignal("AbsoluteContentSize"),
+    updateCustomRangeContainer
+)
+
+makeSlider(
+    "Max Range (studs)",
+    customEspRange,
+    300,
+    5000,
+    0,
+    function(v)
+        customEspRange = math.clamp(
+            math.floor(v + 0.5),
+            300,
+            5000
+        )
+
+        if espOn then
+            refreshEsp()
+        end
+    end,
+    customRangeContainer
+)
+
+addConn(espRangeButton.Activated, function()
+    if espRangeMode == "Default" then
+        espRangeMode = "Custom"
+    else
+        espRangeMode = "Default"
+    end
+
+    espRangeButton.Text = "ESP Range : " .. espRangeMode
+
+    updateCustomRangeContainer()
+
+    if espOn then
+        refreshEsp()
+    end
+end)
+
+updateCustomRangeContainer()
+
+--==================================================
+-- OTHER ESP SETTINGS
+--==================================================
+
+mkToggle("Wall Check", wallCheck, function(v)
+    wallCheck = v
+    releaseTarget()
+    lockRefreshTimer = 0
+    table.clear(partCache)
+end)
+
+mkToggle("Team Check", teamCheck, function(v)
+    teamCheck = v
+    releaseTarget()
+    lockRefreshTimer = 0
+    table.clear(partCache)
+end)
+
+mkLbl("ESP: Auto Respawn (0.5s)")
+mkLbl("Default: TeamColor | Custom: RGB")
+mkLbl("PC: Q Aim | E ESP | RightShift UI")
+
+--==================================================
+-- FOV
+--==================================================
+
+local fovRing = Instance.new("Frame")
+fovRing.Name = "MapleFOV"
+fovRing.AnchorPoint = Vector2.new(0.5, 0.5)
+fovRing.Position = UDim2.fromScale(0.5, 0.5)
+fovRing.Size = UDim2.fromOffset(fov * 2, fov * 2)
+fovRing.BackgroundTransparency = 1
+fovRing.Visible = showFov
+fovRing.ZIndex = 5
+fovRing.Parent = sg
+
+Instance.new("UICorner", fovRing).CornerRadius = UDim.new(1, 0)
+
+local fovStroke = Instance.new("UIStroke", fovRing)
+fovStroke.Color = orange
+fovStroke.Thickness = 2
+
+--==================================================
+-- TARGET VALIDATION
+--==================================================
+
+local function validEnemy(p)
+    if p == plr then
+        return false
+    end
+
+    if teamCheck and plr.Team and p.Team then
+        return p.Team ~= plr.Team
+    end
+
+    return true
+end
+
+local function getPartCandidates(character)
+    if not character then
+        return {}
+    end
+
+    local groups = {
+        {"Head"},
+        {"UpperTorso", "Torso", "LowerTorso"},
+        {
+            "LeftUpperLeg", "RightUpperLeg",
+            "Left Leg", "Right Leg",
+            "LeftLowerLeg", "RightLowerLeg",
+            "LeftFoot", "RightFoot"
+        },
+        {
+            "LeftUpperArm", "RightUpperArm",
+            "Left Arm", "Right Arm",
+            "LeftLowerArm", "RightLowerArm",
+            "LeftHand", "RightHand"
+        },
+        {"HumanoidRootPart"}
+    }
+
+    local result = {}
+    local added = {}
+
+    for _, group in ipairs(groups) do
+        for _, name in ipairs(group) do
+            local part = character:FindFirstChild(name)
+
+            if part and part:IsA("BasePart") and not added[part] then
+                added[part] = true
+                table.insert(result, part)
+            end
+        end
+    end
+
+    return result
+end
+
+local function canSee(fromPos, toPos, targetCharacter)
+    if not targetCharacter then
+        return false
+    end
+
+    local direction = toPos - fromPos
+
+    if direction.Magnitude <= 0.001 then
+        return true
+    end
+
+    rayParams.FilterDescendantsInstances =
+        plr.Character and {plr.Character} or {}
+
+    local hit = workspace:Raycast(fromPos, direction, rayParams)
+
+    if not hit then
+        return true
+    end
+
+    return hit.Instance:IsDescendantOf(targetCharacter)
+end
+
+local function updateVisiblePartCache()
+    if not cam then
+        return
+    end
+
+    local origin = cam.CFrame.Position
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= plr and validEnemy(player) and player.Character then
+            local character = player.Character
+            local humanoid = character:FindFirstChildOfClass("Humanoid")
+
+            if humanoid and humanoid.Health > 0 then
+                local selectedPart = nil
+
+                for _, part in ipairs(getPartCandidates(character)) do
+                    if part.Parent == character then
+                        if not wallCheck
+                            or canSee(origin, part.Position, character) then
+
+                            selectedPart = part
+                            break
+                        end
+                    end
+                end
+
+                partCache[player] = {
+                    character = character,
+                    part = selectedPart
+                }
+            else
+                partCache[player] = nil
+            end
+        else
+            partCache[player] = nil
+        end
+    end
+end
+
+local function getCachedPart(player)
+    local data = partCache[player]
+
+    if not data or data.character ~= player.Character then
+        return nil
+    end
+
+    local part = data.part
+
+    if part and part.Parent == data.character then
+        return part
+    end
+
+    return nil
+end
+
+local function getPrediction(part)
+    local position = part.Position
+
+    if predOn then
+        position += part.AssemblyLinearVelocity * predScale
+    end
+
+    return position
+end
+
+local function myRootPos()
+    local character = plr.Character
+
+    if character then
+        local root = character:FindFirstChild("HumanoidRootPart")
+            or character:FindFirstChild("Head")
+
+        if root then
+            return root.Position
+        end
+    end
+
+    return cam and cam.CFrame.Position or Vector3.zero
+end
+
+local function findTarget()
+    if not cam then
+        return nil, nil
+    end
+
+    local vp = cam.ViewportSize
+    local mid = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+    local mePos = myRootPos()
+
+    local bestPlayer = nil
+    local bestPart = nil
+    local bestScore = math.huge
+
+    local rSq = fov * fov
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if validEnemy(player) and player.Character then
+            local part = getCachedPart(player)
+
+            if part then
+                local pos = getPrediction(part)
+
+                local screenPos, onScreen =
+                    cam:WorldToViewportPoint(pos)
+
+                if onScreen and screenPos.Z > 0 then
+                    local dx = screenPos.X - mid.X
+                    local dy = screenPos.Y - mid.Y
+                    local distanceSq = dx * dx + dy * dy
+
+                    if distanceSq <= rSq then
+                        local score
+
+                        if targetMode == "Nearest Player" then
+                            score = (pos - mePos).Magnitude
+                        else
+                            score = math.sqrt(distanceSq)
+                        end
+
+                        if score < bestScore then
+                            bestScore = score
+                            bestPlayer = player
+                            bestPart = part
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return bestPlayer, bestPart
+end
+
+local function acquireTarget()
+    local player, part = findTarget()
+
+    if player and part then
+        currentTarget = player
+        currentTargetPart = part
+        return true
+    end
+
+    return false
+end
+
+local function getLockedPosition()
+    if not currentTarget then
+        return nil
+    end
+
+    if not currentTarget.Parent or not validEnemy(currentTarget) then
+        releaseTarget()
+        return nil
+    end
+
+    local character = currentTarget.Character
+
+    if not character then
+        releaseTarget()
+        return nil
+    end
+
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+
+    if not humanoid or humanoid.Health <= 0 then
+        releaseTarget()
+        return nil
+    end
+
+    local part = getCachedPart(currentTarget)
+
+    if not part then
+        releaseTarget()
+        return nil
+    end
+
+    currentTargetPart = part
+
+    return getPrediction(part)
+end
+
+--==================================================
+-- FOV VALIDATION
+--==================================================
+
+local function isPositionInsideFov(position)
+    if not cam then
+        return false
+    end
+
+    local screenPos, onScreen =
+        cam:WorldToViewportPoint(position)
+
+    if not onScreen or screenPos.Z <= 0 then
+        return false
+    end
+
+    local viewport = cam.ViewportSize
+    local center = Vector2.new(
+        viewport.X * 0.5,
+        viewport.Y * 0.5
+    )
+
+    local dx = screenPos.X - center.X
+    local dy = screenPos.Y - center.Y
+
+    return (dx * dx + dy * dy) <= (fov * fov)
+end
+
+--==================================================
+-- SMOOTHNESS
+--==================================================
+
+local function smoothRate()
+    local t = math.clamp(smoothPct / 100, 0, 1)
+    local rate = 2 + (t ^ 1.7) * 118
+
+    if aimMode == "ThirdPerson" then
+        rate *= 1.2
+    end
+
+    return rate
+end
+
+local function getSmoothAlpha(dt)
+    if smoothPct >= 100 then
+        return 1
+    end
+
+    local alpha = 1 - math.exp(-smoothRate() * dt)
+
+    return math.clamp(alpha, 0, 1)
+end
+
+local function faceTarget(position, dt)
+    local character = plr.Character
+
+    if not character then
+        return
+    end
+
+    local root = character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+
+    if not root or not humanoid or humanoid.Health <= 0 then
+        return
+    end
+
+    setThirdPersonRotation(true)
+
+    local flatPosition = Vector3.new(
+        position.X,
+        root.Position.Y,
+        position.Z
+    )
+
+    local direction = flatPosition - root.Position
+
+    if direction.Magnitude > 0.001 then
+        local desired = CFrame.lookAt(root.Position, flatPosition)
+
+        root.CFrame = root.CFrame:Lerp(
+            desired,
+            getSmoothAlpha(dt)
+        )
+    end
+end
+
+--==================================================
+-- MAIN RENDER LOOP | PERSISTENT LOCK
+--==================================================
+
+addConn(RunService.RenderStepped, function(dt)
+    if dead then
+        return
+    end
+
+    fovRing.Visible = showFov and uiShow
+    fovRing.Size = UDim2.fromOffset(fov * 2, fov * 2)
+
+    if espOn then
+        espTick += dt
+
+        if espTick >= ESP_REFRESH_INTERVAL then
+            espTick %= ESP_REFRESH_INTERVAL
+            refreshEsp()
+        end
+    end
+
+    if aimOn and cam then
+        lockRefreshTimer += dt
+
+        if lockRefreshTimer >= LOCK_REFRESH_INTERVAL then
+            lockRefreshTimer %= LOCK_REFRESH_INTERVAL
+
+            updateVisiblePartCache()
+
+            local lockedPosition = getLockedPosition()
+
+            if not lockedPosition then
+                releaseTarget()
+                acquireTarget()
+            end
+        end
+
+        local aimPos = getLockedPosition()
+
+        if aimPos then
+            if not isPositionInsideFov(aimPos) then
+                releaseTarget()
+                acquireTarget()
+                aimPos = getLockedPosition()
+            end
+
+            if aimPos then
+                local currentCFrame = cam.CFrame
+                local origin = currentCFrame.Position
+
+                if (aimPos - origin).Magnitude > 0.001 then
+                    local goal = CFrame.lookAt(
+                        origin,
+                        aimPos,
+                        Vector3.yAxis
+                    )
+
+                    cam.CFrame = currentCFrame:Lerp(
+                        goal,
+                        getSmoothAlpha(dt)
+                    )
+
+                    if aimMode == "ThirdPerson" then
+                        faceTarget(aimPos, dt)
+                    else
+                        restoreAutoRotate()
+                    end
+                end
+            end
+
+        elseif aimMode ~= "ThirdPerson" then
+            restoreAutoRotate()
+        end
+
+    else
+        lockRefreshTimer = 0
+        restoreAutoRotate()
+    end
+end)
+
+--==================================================
+-- DRAG SYSTEM
+--==================================================
+
+local function hookDrag(uiObj, onTap, lockCheck, dragWholeFrame)
+    local moving = false
+    local slipped = false
+    local p0, s0, touchRef
+
+    addConn(uiObj.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+
+            slipped = false
+            p0 = input.Position
+            s0 = dragWholeFrame and frame.Position or uiObj.Position
+            touchRef = input
+
+            moving = not (lockCheck and lockCheck())
+        end
+    end)
+
+    addConn(UIS.InputChanged, function(input)
+        if not touchRef then
+            return
+        end
+
+        local isTouch =
+            touchRef.UserInputType == Enum.UserInputType.Touch
+
+        local isMatchingInput =
+            (isTouch and input == touchRef)
+            or (
+                not isTouch
+                and input.UserInputType == Enum.UserInputType.MouseMovement
+            )
+
+        if isMatchingInput then
+            local delta = input.Position - p0
+
+            if delta.Magnitude > 5 then
+                slipped = true
+            end
+
+            if moving then
+                local target = dragWholeFrame and frame or uiObj
+
+                target.Position = UDim2.new(
+                    s0.X.Scale,
+                    s0.X.Offset + delta.X,
+                    s0.Y.Scale,
+                    s0.Y.Offset + delta.Y
+                )
+            end
+        end
+    end)
+
+    addConn(UIS.InputEnded, function(input)
+        if not touchRef then
+            return
+        end
+
+        if input == touchRef then
+            if not slipped and onTap then
+                onTap()
+            end
+
+            moving = false
+            touchRef = nil
+        end
+    end)
+end
+
+local function syncWin()
+    frame.Visible = uiShow and not uiMini
+    reopenBtn.Visible = uiShow and uiMini
+end
+
+hookDrag(headBar, nil, nil, true)
+
+for _, zone in ipairs(dragZones) do
+    hookDrag(zone, nil, nil, true)
+end
+
+hookDrag(reopenBtn, function()
+    uiMini = false
+    syncWin()
+end)
+
+hookDrag(quickBtn, nil, function()
+    return quickLocked
+end, false)
+
+addConn(quickBtn.Activated, function()
+    setAimEnabled(not aimOn)
+end)
+
+addConn(btnMin.Activated, function()
+    uiMini = true
+    syncWin()
+end)
+
+addConn(reopenBtn.Activated, function()
+    uiMini = false
+    syncWin()
+end)
+
+addConn(UIS.InputBegan, function(input, sink)
+    if sink or dead then
+        return
+    end
+
+    if input.KeyCode == keyAim then
+        setAimEnabled(not aimOn)
+
+    elseif input.KeyCode == keyEsp then
+        setEspEnabled(not espOn)
+
+    elseif input.KeyCode == keyUi then
+        uiShow = not uiShow
+        syncWin()
+    end
+end)
+
+--==================================================
+-- PLAYER CONNECTION MANAGEMENT
+--==================================================
+
+local function disconnectList(listToDisconnect)
+    if not listToDisconnect then
+        return
+    end
+
+    for _, c in ipairs(listToDisconnect) do
+        if c.Connected then
+            c:Disconnect()
+        end
+    end
+
+    table.clear(listToDisconnect)
+end
+
+local function hookPlayer(player)
+    if player == plr then
+        return
+    end
+
+    disconnectList(playerConns[player])
+    disconnectList(characterConns[player])
+
+    local connections = {}
+
+    playerConns[player] = connections
+    characterConns[player] = {}
+
+    local function track(signal, callback)
+        local connection = signal:Connect(callback)
+
+        table.insert(connections, connection)
+        table.insert(conns, connection)
+
+        return connection
+    end
+
+    local function attachCharacter(character)
+        if dead then
+            return
+        end
+
+        disconnectList(characterConns[player])
+        characterConns[player] = {}
+
+        partCache[player] = nil
+        hidePlayerEsp(player)
+
+        if currentTarget == player then
+            releaseTarget()
+            lockRefreshTimer = 0
+        end
+
+        espGeneration[player] = (espGeneration[player] or 0) + 1
+
+        local generation = espGeneration[player]
+
+        task.spawn(function()
+            local humanoid = character:FindFirstChildOfClass("Humanoid")
+                or character:WaitForChild("Humanoid", 10)
+
+            if dead or not humanoid then
+                return
+            end
+
+            if player.Character ~= character
+                or espGeneration[player] ~= generation then
+                return
+            end
+
+            local charConnections = {}
+
+            characterConns[player] = charConnections
+
+            local function trackCharacter(signal, callback)
+                local connection = signal:Connect(callback)
+
+                table.insert(charConnections, connection)
+                table.insert(conns, connection)
+            end
+
+            trackCharacter(humanoid.Died, function()
+                if espGeneration[player] == generation then
+                    hidePlayerEsp(player)
+                    partCache[player] = nil
+                end
+            end)
+
+            trackCharacter(
+                humanoid:GetPropertyChangedSignal("Health"),
+                function()
+                    if dead
+                        or espGeneration[player] ~= generation
+                        or player.Character ~= character then
+                        return
+                    end
+
+                    if humanoid.Health > 0 then
+                        if espOn then
+                            updateSinglePlayerEsp(player)
+                        end
+                    else
+                        hidePlayerEsp(player)
+                    end
+                end
+            )
+
+            if espOn and humanoid.Health > 0 then
+                updateSinglePlayerEsp(player)
+            end
+        end)
+    end
+
+    track(player.CharacterAdded, attachCharacter)
+
+    track(player.CharacterRemoving, function(character)
+        partCache[player] = nil
+
+        espGeneration[player] = (espGeneration[player] or 0) + 1
+
+        destroyPlayerEsp(player)
+        disconnectList(characterConns[player])
+
+        if currentTarget == player then
+            releaseTarget()
+        end
+    end)
+
+    track(player:GetPropertyChangedSignal("Team"), function()
+        partCache[player] = nil
+
+        if espOn then
+            updateSinglePlayerEsp(player)
+        end
+    end)
+
+    if player.Character then
+        attachCharacter(player.Character)
+    end
+end
+
+--==================================================
+-- PLAYER EVENTS
+--==================================================
+
+for _, player in ipairs(Players:GetPlayers()) do
+    hookPlayer(player)
+end
+
+addConn(Players.PlayerAdded, function(player)
+    hookPlayer(player)
+
+    if espOn then
+        task.defer(refreshEsp)
+    end
+end)
+
+addConn(Players.PlayerRemoving, function(player)
+    espGeneration[player] = nil
+    partCache[player] = nil
+
+    destroyPlayerEsp(player)
+
+    disconnectList(playerConns[player])
+    disconnectList(characterConns[player])
+
+    playerConns[player] = nil
+    characterConns[player] = nil
+
+    if currentTarget == player then
+        releaseTarget()
+    end
+end)
+
+--==================================================
+-- TEAM EVENTS
+--==================================================
+
+local function hookTeam(team)
+    if not team:IsA("Team") then
+        return
+    end
+
+    if teamConns[team] then
+        disconnectList(teamConns[team])
+    end
+
+    local connections = {}
+
+    teamConns[team] = connections
+
+    local connection =
+        team:GetPropertyChangedSignal("TeamColor"):Connect(function()
+            if espOn then
+                refreshEsp()
+            end
+        end)
+
+    table.insert(connections, connection)
+    table.insert(conns, connection)
+end
+
+for _, team in ipairs(Teams:GetTeams()) do
+    hookTeam(team)
+end
+
+addConn(Teams.ChildAdded, function(child)
+    if child:IsA("Team") then
+        hookTeam(child)
+    end
+
+    if espOn then
+        refreshEsp()
+    end
+end)
+
+addConn(Teams.ChildRemoved, function(child)
+    if teamConns[child] then
+        disconnectList(teamConns[child])
+        teamConns[child] = nil
+    end
+
+    if espOn then
+        refreshEsp()
+    end
+end)
+
+--==================================================
+-- LOCAL CHARACTER
+--==================================================
+
+addConn(plr.CharacterAdded, function()
+    releaseTarget()
+    restoreAutoRotate()
+
+    table.clear(partCache)
+
+    lockRefreshTimer = 0
+
+    if espOn then
+        task.defer(refreshEsp)
+    end
+end)
+
+--==================================================
+-- CLEANUP
+--==================================================
+
+local function cleanup()
+    if dead then
+        return
+    end
+
+    dead = true
+
+    aimOn = false
+    espOn = false
+    quickOn = false
+
+    restoreAutoRotate()
+    releaseTarget()
+    clearEsp()
+
+    table.clear(partCache)
+    table.clear(espGeneration)
+
+    for _, c in ipairs(conns) do
+        if c.Connected then
+            c:Disconnect()
+        end
+    end
+
+    for _, connections in pairs(playerConns) do
+        disconnectList(connections)
+    end
+
+    for _, connections in pairs(characterConns) do
+        disconnectList(connections)
+    end
+
+    for _, connections in pairs(teamConns) do
+        disconnectList(connections)
+    end
+
+    table.clear(conns)
+    table.clear(playerConns)
+    table.clear(characterConns)
+    table.clear(teamConns)
+
+    if sg then
+        sg:Destroy()
+    end
+end
+
+addConn(btnClose.Activated, cleanup)
+
+--==================================================
+-- INITIALIZE
+--==================================================
+
+fovRing.Visible = showFov
+quickBtn.Visible = quickOn
+
+syncWin()
+updateQuickButton()
+updateCustomColor()
+updateCustomRangeContainer()
+
+if espOn then
+    refreshEsp()
+end
